@@ -8,6 +8,7 @@
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -93,21 +94,67 @@ def test_final_rejects_partial_or_empty_dev(module, monkeypatch):
         module.validate_run(apply_overrides(config, eval_limit=1), torch.device('cuda'), [1])
 
 
-def test_both_loaders_receive_pinned_revision(module, monkeypatch):
+def test_tokenizer_loads_from_verified_snapshot_without_private_metadata(module, monkeypatch, tmp_path):
+    config = load_config(SMOKE)
+    snapshot = tmp_path / "snapshots" / config.model_revision
+    snapshot.mkdir(parents=True)
+    blob = tmp_path / "blob"
+    blob.touch()
     calls = []
-    class Tokenizer:
-        pad_token_id = 0
+
+    def cached_file(name, filename, *, revision):
+        assert (name, revision) == (config.model_name, config.model_revision)
+        if filename not in {"config.json", "tokenizer_config.json", "tokenizer.json"}:
+            raise OSError(f"Файл {filename} отсутствует в частичном кеше")
+        path = snapshot / filename
+        path.symlink_to(blob)
+        return str(path)
+
     class Loader:
         @staticmethod
         def from_pretrained(name, **kwargs):
             calls.append((name, kwargs))
-            return Tokenizer()
-    monkeypatch.setattr(module, 'AutoTokenizer', Loader)
-    monkeypatch.setattr(module, 'AutoModelForCausalLM', Loader)
+            return SimpleNamespace(pad_token_id=0, init_kwargs={})
+
+    monkeypatch.setattr(module, "cached_file", cached_file, raising=False)
+    monkeypatch.setattr(module, "AutoTokenizer", Loader)
+    monkeypatch.setattr(module, "AutoModelForCausalLM", Loader)
+    _, tokenizer, tokenizer_revision = module.load_model_and_tokenizer(config)
+    assert tokenizer.init_kwargs == {}
+    assert tokenizer_revision == snapshot.name
+    assert calls == [
+        (snapshot, {"local_files_only": True}),
+        (config.model_name, {"revision": config.model_revision, "dtype": torch.float32}),
+    ]
+
+
+@pytest.mark.parametrize("invalid_file", ["other_revision", "outside_snapshot", "missing"])
+def test_tokenizer_rejects_unverified_snapshot(module, monkeypatch, tmp_path, invalid_file):
     config = load_config(SMOKE)
-    module.load_model_and_tokenizer(config)
-    assert len(calls) == 2
-    assert all(kwargs['revision'] == config.model_revision for _, kwargs in calls)
+    expected = tmp_path / "snapshots" / config.model_revision
+    expected.mkdir(parents=True)
+
+    def cached_file(name, filename, *, revision):
+        snapshot = expected
+        if filename == "tokenizer.json":
+            if invalid_file == "other_revision":
+                snapshot = expected.with_name("0" * 40)
+            elif invalid_file == "outside_snapshot":
+                snapshot = tmp_path / config.model_revision
+            elif invalid_file == "missing":
+                return None
+        snapshot.mkdir(parents=True, exist_ok=True)
+        path = snapshot / filename
+        path.touch()
+        return str(path)
+
+    def must_not_load(*args, **kwargs):
+        pytest.fail("файлы токенизатора не прошли проверку ревизии")
+
+    monkeypatch.setattr(module, "cached_file", cached_file, raising=False)
+    monkeypatch.setattr(module.AutoTokenizer, "from_pretrained", must_not_load)
+    with pytest.raises(RuntimeError, match="snapshot"):
+        module.load_model_and_tokenizer(config)
 
 
 @pytest.mark.parametrize('kind,late_error', [('smoke', False), ('smoke', True), ('pilot', True)])
@@ -144,7 +191,7 @@ def test_run_provenance_indices_reference_original_json(module, tmp_path, monkey
     monkeypatch.setattr(module, 'load_dataset_schemas', lambda *_: {})
     token = SimpleNamespace(init_kwargs={'_commit_hash': config.model_revision})
     model = SimpleNamespace(config=SimpleNamespace(_commit_hash=config.model_revision))
-    monkeypatch.setattr(module, 'load_model_and_tokenizer', lambda _: (model, token))
+    monkeypatch.setattr(module, 'load_model_and_tokenizer', lambda _: (model, token, config.model_revision))
     seen = {}
     def train_stub(_config, _model, _token, training, _schemas, _device, validation):
         seen['train'] = training
@@ -250,7 +297,7 @@ def test_artifact_publication(module, tmp_path, monkeypatch, method, failure):
     monkeypatch.setattr(module, 'load_dataset_schemas', lambda *_: {})
     token = SimpleNamespace(init_kwargs={'_commit_hash': config.model_revision})
     model = SimpleNamespace(config=SimpleNamespace(_commit_hash=config.model_revision))
-    monkeypatch.setattr(module, 'load_model_and_tokenizer', lambda _: (model, token))
+    monkeypatch.setattr(module, 'load_model_and_tokenizer', lambda _: (model, token, config.model_revision))
     monkeypatch.setattr(module, 'adapt_and_train', lambda *args: (
         {'trainable_parameters': None, 'total_parameters': 1, 'replaced': []}, None, None))
     monkeypatch.setattr(module, 'build_prompts', lambda *args: ['q'])

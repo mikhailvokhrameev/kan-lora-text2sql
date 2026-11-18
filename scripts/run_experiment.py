@@ -23,6 +23,7 @@ from pathlib import Path
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.utils.hub import cached_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -120,13 +121,31 @@ def validate_run(config, device, eval_examples):
 
 
 def load_model_and_tokenizer(config):
-    tokenizer = AutoTokenizer.from_pretrained(config.model_name, revision=config.model_revision)
+    # The fast tokenizer includes its vocabulary and merges in tokenizer.json.
+    # Resolve the required files even if the cached snapshot is partial.
+    tokenizer_files = ("config.json", "tokenizer_config.json", "tokenizer.json")
+    snapshot = None
+    for filename in tokenizer_files:
+        cached_path = cached_file(config.model_name, filename, revision=config.model_revision)
+        path = Path(cached_path) if cached_path else None
+        if (
+            path is None
+            or path.name != filename
+            or path.parent.parent.name != "snapshots"
+            or path.parent.name != config.model_revision
+            or (snapshot is not None and path.parent != snapshot)
+            or not path.is_file()
+        ):
+            raise RuntimeError(f"Файл {filename} не найден в проверенном snapshot токенизатора")
+        # The file may be a symlink to blobs/. The snapshot directory carries its revision.
+        snapshot = path.parent
+    tokenizer = AutoTokenizer.from_pretrained(snapshot, local_files_only=True)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
     model = AutoModelForCausalLM.from_pretrained(
         config.model_name, revision=config.model_revision, dtype=torch.float32
     )
-    return model, tokenizer
+    return model, tokenizer, snapshot.name
 
 
 def main() -> int:
@@ -182,9 +201,8 @@ def main() -> int:
             raise
         execution_reason = str(error)
 
-    model, tokenizer = load_model_and_tokenizer(config)
+    model, tokenizer, tokenizer_revision = load_model_and_tokenizer(config)
     model_revision = getattr(model.config, "_commit_hash", None)
-    tokenizer_revision = tokenizer.init_kwargs.get("_commit_hash")
     provenance = collect_provenance(config, device, indices, paths, model_revision, tokenizer_revision)
     injection, report, truncated = adapt_and_train(
         config, model, tokenizer, train_examples, schemas, device, validation_examples
