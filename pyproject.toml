@@ -4,11 +4,11 @@ version = "0.1.0"
 description = "Сравнение нелинейной низкоранговой адаптации KAN-LoRA с LoRA и DoRA в задаче генерации SQL-запросов"
 requires-python = ">=3.10"
 
-# Нижняя версия проверена CPU-тестами; совместимость CUDA проверяется отдельно.
+# Версия закреплена для воспроизведения; совместимость CUDA проверяется отдельно.
 # Внимание: на GTX 1080 Ti (Pascal, sm_61) поддержка сборкой PyTorch под CUDA
 # не гарантирована и проверяется скриптом scripts/check_environment.py.
 dependencies = [
-    "torch>=2.6",
+    "torch==2.14.0",
     "transformers>=4.46",
     "datasets>=3.0",
     "accelerate>=1.0",
@@ -27,6 +27,17 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# Linux x86-64: проверенная сборка с поддержкой Pascal; macOS использует PyPI.
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu126", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/kanlora"]
