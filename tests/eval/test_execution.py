@@ -206,3 +206,31 @@ def test_transient_database_error_during_prediction_is_data_error(root: Path, mo
     with pytest.raises(execution.EvaluationDataError, match=DB):
         execution.execution_accuracy(['SELECT * FROM item'], ['SELECT * FROM item'],
                                      [DB], root, SPIDER_LAYOUT)
+
+
+@pytest.mark.parametrize('ordered', [False, True])
+def test_numeric_equality_and_duplicate_rows(root: Path, ordered: bool) -> None:
+    database = root / 'database' / DB / f'{DB}.sqlite'
+    gold = execute_query(database, 'SELECT 1 UNION ALL SELECT 1')
+    equivalent = execute_query(database, 'SELECT 1.0 UNION ALL SELECT 1.0')
+    missing_duplicate = execute_query(database, 'SELECT 1.0')
+    assert results_match(gold, equivalent, ordered)
+    assert not results_match(gold, missing_duplicate, ordered)
+
+
+@pytest.mark.parametrize('gold', [
+    "SELECT id, 'order by' FROM item",
+    'SELECT id FROM item /* order by */',
+    'SELECT id FROM item -- order by\n',
+    'SELECT id FROM (SELECT id FROM item ORDER BY id)',
+])
+def test_accuracy_ignores_order_by_outside_outer_query(root: Path, gold: str) -> None:
+    columns = "id, 'order by'" if "'order by'" in gold else 'id'
+    predicted = f'SELECT {columns} FROM item ORDER BY id DESC'
+    assert execution_accuracy([gold], [predicted], [DB], root, SPIDER_LAYOUT) == 1.0
+
+
+def test_accuracy_detects_outer_order_by_across_comments(root: Path) -> None:
+    gold = 'WITH sorted AS (SELECT id FROM item ORDER BY id DESC) SELECT id FROM sorted ORDER /*x*/ BY id'
+    predicted = 'SELECT id FROM item ORDER BY id DESC'
+    assert execution_accuracy([gold], [predicted], [DB], root, SPIDER_LAYOUT) == 0.0

@@ -1,0 +1,50 @@
+[
+  {
+    "cell": "dora-pauq-seed0-a769c2cba216482796c0570b0a4a79a5",
+    "old": 0.36617100371747213,
+    "new": 0.36617100371747213,
+    "changed": 0
+  },
+  {
+    "cell": "dora-spider-seed0-28f2601ff67d4273b71606ff0fbdf562",
+    "old": 0.5125725338491296,
+    "new": 0.5125725338491296,
+    "changed": 0
+  },
+  {
+    "cell": "kan_lora-pauq-seed0-fd1618640471476b91c6a28d4c200880",
+    "old": 0.38661710037174724,
+    "new": 0.38661710037174724,
+    "changed": 0
+  },
+  {
+    "cell": "kan_lora-spider-seed0-ba5c622b670b42ac8c7960634e4a9353",
+    "old": 0.5135396518375241,
+    "new": 0.5135396518375241,
+    "changed": 0
+  },
+  {
+    "cell": "lora-pauq-seed0-802841cdb4054a32b199e5638da17df8",
+    "old": 0.36338289962825276,
+    "new": 0.36338289962825276,
+    "changed": 0
+  },
+  {
+    "cell": "lora-spider-seed0-698461aa2ee54b39a6df6ab75dba0c05",
+    "old": 0.5212765957446809,
+    "new": 0.5212765957446809,
+    "changed": 0
+  },
+  {
+    "cell": "none-pauq-seed0-050e6fe91e1648949eb31b91a53a4b1f",
+    "old": 0.1775092936802974,
+    "new": 0.1775092936802974,
+    "changed": 0
+  },
+  {
+    "cell": "none-spider-seed0-d1d806d1c09f4815a7754887d5f76274",
+    "old": 0.3539651837524178,
+    "new": 0.3539651837524178,
+    "changed": 0
+  }
+]

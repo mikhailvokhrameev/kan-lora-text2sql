@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +32,28 @@ __all__ = [
 
 # Как часто (в инструкциях виртуальной машины sqlite) проверяется дедлайн.
 _PROGRESS_STEP = 1000
+
+_SQL_TOKENS = re.compile(
+    r"--[^\n]*(?:\n|$)|/\*[\s\S]*?(?:\*/|$)|'(?:''|[^'])*'|"
+    r'"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[\w$]+|[^\s]',
+)
+
+
+def _outer_order_by(query: str) -> bool:
+    depth = 0
+    previous = ""
+    for match in _SQL_TOKENS.finditer(query):
+        token = match.group()
+        if token.startswith(("--", "/*")):
+            continue
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif depth == 0 and previous == "order" and token.lower() == "by":
+            return True
+        previous = token.lower() if depth == 0 else ""
+    return False
 
 
 class EvaluationDataError(RuntimeError):
@@ -109,7 +133,7 @@ def results_match(
         return False
     if order_matters:
         return gold.rows == predicted.rows
-    return sorted(map(repr, gold.rows)) == sorted(map(repr, predicted.rows))
+    return Counter(gold.rows) == Counter(predicted.rows)
 
 
 def validate_execution_data(
@@ -143,7 +167,7 @@ def execution_accuracy(
     matched = 0
     for gold_query, predicted_query, db_id in zip(gold, predicted, db_ids, strict=True):
         database = database_path(root, layout, db_id)
-        order_matters = "order by" in gold_query.lower()
+        order_matters = _outer_order_by(gold_query)
         gold_result = execute_query(database, gold_query)
         if gold_result.failed:
             raise EvaluationDataError(f"{db_id}: ошибка исполнения эталона или чтения базы: {database}")
