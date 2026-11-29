@@ -1,6 +1,7 @@
 {
-  "source_card": "results/v2/issue-14/none-spider-seed0-d1d806d1c09f4815a7754887d5f76274/card.json",
-  "source_predictions": "results/v2/issue-14/none-spider-seed0-d1d806d1c09f4815a7754887d5f76274/predictions.jsonl",
+  "git_commit": "0cc0af839ef17a8bbacacc2cd1b2c68089c85225",
+  "source_card": "results/v2/final/none-spider-seed0-d1d806d1c09f4815a7754887d5f76274/card.json",
+  "source_predictions": "results/v2/final/none-spider-seed0-d1d806d1c09f4815a7754887d5f76274/predictions.jsonl",
   "predictions_sha256": "bb312b5d4d88e685905c1c19853e50ee07b59a8d75ebbe82cbddbf82c93f5a7b",
   "execution_sha256": "b2a2ff4640be040a560cf0357758c1c39c3ea12fab670530bf74bfb6dd15312a",
   "evaluated": 1034,
@@ -9,10 +10,10 @@
   "changed": [],
   "exact_match": 0.2640232108317215,
   "exact_match_by_hardness": {
+    "all": 0.2640232108317215,
     "easy": 0.5524193548387096,
-    "medium": 0.21300448430493274,
-    "hard": 0.1781609195402299,
     "extra": 0.060240963855421686,
-    "all": 0.2640232108317215
+    "hard": 0.1781609195402299,
+    "medium": 0.21300448430493274
   }
 }

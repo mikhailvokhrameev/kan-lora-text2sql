@@ -1,6 +1,7 @@
 {
-  "source_card": "results/v2/issue-14/none-pauq-seed0-050e6fe91e1648949eb31b91a53a4b1f/card.json",
-  "source_predictions": "results/v2/issue-14/none-pauq-seed0-050e6fe91e1648949eb31b91a53a4b1f/predictions.jsonl",
+  "git_commit": "0cc0af839ef17a8bbacacc2cd1b2c68089c85225",
+  "source_card": "results/v2/final/none-pauq-seed0-050e6fe91e1648949eb31b91a53a4b1f/card.json",
+  "source_predictions": "results/v2/final/none-pauq-seed0-050e6fe91e1648949eb31b91a53a4b1f/predictions.jsonl",
   "predictions_sha256": "279b6f72fcf3c1b9392d4fc485f45be95b2024ffba24f294707f8b3cd54b2c57",
   "execution_sha256": "b2a2ff4640be040a560cf0357758c1c39c3ea12fab670530bf74bfb6dd15312a",
   "evaluated": 1076,
@@ -9,10 +10,10 @@
   "changed": [],
   "exact_match": 0.14591078066914498,
   "exact_match_by_hardness": {
+    "all": 0.14591078066914498,
     "easy": 0.36538461538461536,
-    "medium": 0.07809110629067245,
-    "hard": 0.11538461538461539,
     "extra": 0.028901734104046242,
-    "all": 0.14591078066914498
+    "hard": 0.11538461538461539,
+    "medium": 0.07809110629067245
   }
 }

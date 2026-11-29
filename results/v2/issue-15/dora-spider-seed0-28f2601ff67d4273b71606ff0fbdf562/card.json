@@ -1,6 +1,7 @@
 {
-  "source_card": "results/v2/issue-14/dora-spider-seed0-28f2601ff67d4273b71606ff0fbdf562/card.json",
-  "source_predictions": "results/v2/issue-14/dora-spider-seed0-28f2601ff67d4273b71606ff0fbdf562/predictions.jsonl",
+  "git_commit": "0cc0af839ef17a8bbacacc2cd1b2c68089c85225",
+  "source_card": "results/v2/final/dora-spider-seed0-28f2601ff67d4273b71606ff0fbdf562/card.json",
+  "source_predictions": "results/v2/final/dora-spider-seed0-28f2601ff67d4273b71606ff0fbdf562/predictions.jsonl",
   "predictions_sha256": "534351d5d2e8382b25f82e1fc4e28296ff2668ecd9b0a00dd9ca3fda1d7ec0a7",
   "execution_sha256": "b2a2ff4640be040a560cf0357758c1c39c3ea12fab670530bf74bfb6dd15312a",
   "evaluated": 1034,
@@ -9,10 +10,10 @@
   "changed": [],
   "exact_match": 0.49032882011605416,
   "exact_match_by_hardness": {
+    "all": 0.49032882011605416,
     "easy": 0.6895161290322581,
-    "medium": 0.5134529147982063,
-    "hard": 0.3620689655172414,
     "extra": 0.26506024096385544,
-    "all": 0.49032882011605416
+    "hard": 0.3620689655172414,
+    "medium": 0.5134529147982063
   }
 }

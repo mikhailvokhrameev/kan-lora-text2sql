@@ -1,6 +1,7 @@
 {
-  "source_card": "results/v2/issue-14/kan_lora-spider-seed0-ba5c622b670b42ac8c7960634e4a9353/card.json",
-  "source_predictions": "results/v2/issue-14/kan_lora-spider-seed0-ba5c622b670b42ac8c7960634e4a9353/predictions.jsonl",
+  "git_commit": "0cc0af839ef17a8bbacacc2cd1b2c68089c85225",
+  "source_card": "results/v2/final/kan_lora-spider-seed0-ba5c622b670b42ac8c7960634e4a9353/card.json",
+  "source_predictions": "results/v2/final/kan_lora-spider-seed0-ba5c622b670b42ac8c7960634e4a9353/predictions.jsonl",
   "predictions_sha256": "30451f95465882c3ca1050c7d6911c5579dbf4efd71920bae731df22cfdf7ab6",
   "execution_sha256": "b2a2ff4640be040a560cf0357758c1c39c3ea12fab670530bf74bfb6dd15312a",
   "evaluated": 1034,
@@ -9,10 +10,10 @@
   "changed": [],
   "exact_match": 0.4874274661508704,
   "exact_match_by_hardness": {
+    "all": 0.4874274661508704,
     "easy": 0.7298387096774194,
-    "medium": 0.5,
-    "hard": 0.3333333333333333,
     "extra": 0.25301204819277107,
-    "all": 0.4874274661508704
+    "hard": 0.3333333333333333,
+    "medium": 0.5
   }
 }
