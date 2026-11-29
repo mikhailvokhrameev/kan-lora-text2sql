@@ -19,7 +19,6 @@ from kanlora.data.collate import truncate_prompt
 
 __all__ = ["count_truncated_prompts", "generate_sql", "normalize_sql"]
 
-_WHITESPACE = re.compile(r"\s+")
 # Первый Markdown-блок: ``` в начале строки (как требует Markdown; ограда
 # посреди строки блоком не считается), необязательный тег языка до перевода
 # строки (с пробелами вокруг и \r\n), содержимое до закрывающей ограды или до
@@ -31,7 +30,7 @@ _FENCED_BLOCK = re.compile(
 
 
 def normalize_sql(text: str) -> str:
-    """Обрезает продолжение после запроса и приводит пробелы к одному виду.
+    """Обрезает продолжение после запроса и схлопывает пробелы вне кавычек.
 
     Если в тексте есть Markdown-блок кода (```sql ... ``` или ``` ... ```,
     ограда в начале строки) с непустым содержимым, берётся содержимое первого
@@ -52,37 +51,37 @@ def normalize_sql(text: str) -> str:
     if fenced is not None and fenced.group(1).strip():
         # Границу ответа уже задала ограда, а SQL в блоке обычно многострочный:
         # внутри блока режется только по `;`.
-        head = _cut_outside_quotes(fenced.group(1), ";")
-    else:
-        # Пустой блок (например, запрос и за ним одинокая ```) ответом не
-        # считается — действует правило без ограды.
-        head = _cut_outside_quotes(text, "\n;")
-    return _WHITESPACE.sub(" ", head).strip()
+        return _normalize_outside_quotes(fenced.group(1), ";")
+    return _normalize_outside_quotes(text, "\n;")
 
 
-def _cut_outside_quotes(text: str, cut_chars: str) -> str:
-    """Возвращает префикс `text` до первого символа из `cut_chars` вне кавычек.
-
-    Отслеживает состояние «внутри одинарной/двойной кавычки» посимвольно и
-    учитывает экранирование (`\\'`, `\\"`), чтобы не закрыть строковый литерал
-    раньше времени.
-    """
+def _normalize_outside_quotes(text: str, cut_chars: str) -> str:
+    """Обрезает SQL и схлопывает пробелы вне кавычек."""
+    result: list[str] = []
     quote: str | None = None
     escaped = False
-    for index, char in enumerate(text):
+    pending_space = False
+    for char in text:
         if quote is not None:
+            result.append(char)
             if escaped:
                 escaped = False
             elif char == "\\":
                 escaped = True
             elif char == quote:
                 quote = None
-            continue
-        if char in "'\"":
-            quote = char
         elif char in cut_chars:
-            return text[:index]
-    return text
+            break
+        elif char.isspace():
+            pending_space = bool(result)
+        else:
+            if pending_space:
+                result.append(" ")
+                pending_space = False
+            result.append(char)
+            if char in "'\"":
+                quote = char
+    return "".join(result)
 
 
 def _prompt_budget(max_length: int, max_new_tokens: int) -> int:

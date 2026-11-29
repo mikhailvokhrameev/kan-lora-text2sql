@@ -25,6 +25,19 @@ def test_collapses_whitespace() -> None:
     assert normalize_sql("  SELECT   a\tFROM  t  ") == "SELECT a FROM t"
 
 
+def test_preserves_repeated_spaces_inside_sql_literal() -> None:
+    assert normalize_sql("SELECT  'a  b'  FROM t") == "SELECT 'a  b' FROM t"
+
+
+def test_preserves_spaces_after_escaped_quote_in_markdown_block() -> None:
+    text = "```sql\nSELECT  'it\\'s  fine'\nFROM t;\n```"
+    assert normalize_sql(text) == "SELECT 'it\\'s  fine' FROM t"
+
+
+def test_preserves_spaces_after_doubled_sql_quote() -> None:
+    assert normalize_sql("SELECT 'it''s  fine'") == "SELECT 'it''s  fine'"
+
+
 def test_empty_generation_stays_empty() -> None:
     assert normalize_sql("   ") == ""
 
@@ -41,7 +54,7 @@ def test_does_not_cut_at_semicolon_inside_double_quoted_string() -> None:
 
 def test_does_not_cut_at_newline_inside_quoted_string() -> None:
     text = "SELECT * FROM t WHERE name = 'a\nb'\nQuestion: next"
-    assert normalize_sql(text) == "SELECT * FROM t WHERE name = 'a b'"
+    assert normalize_sql(text) == "SELECT * FROM t WHERE name = 'a\nb'"
 
 
 def test_escaped_quote_does_not_end_the_string() -> None:
