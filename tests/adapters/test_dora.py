@@ -52,6 +52,22 @@ def test_zero_correction_at_initialization(base: nn.Linear, adapter: DoRALinear)
     assert torch.allclose(adapter(x), base(x), atol=1e-10)
 
 
+def test_zero_weight_row_has_finite_output_and_gradients(config: AdapterConfig) -> None:
+    base = nn.Linear(IN_FEATURES, OUT_FEATURES, dtype=torch.float64)
+    with torch.no_grad():
+        base.weight[0].zero_()
+    adapter = DoRALinear(base, config)
+    x = torch.randn(3, IN_FEATURES, dtype=torch.float64, requires_grad=True)
+
+    output = adapter(x)
+    assert torch.isfinite(output).all()
+    assert torch.allclose(output, base(x), atol=1e-10)
+    output.sum().backward()
+    assert torch.isfinite(x.grad).all()
+    for parameter in (adapter.lora_a, adapter.lora_b, adapter.magnitude):
+        assert torch.isfinite(parameter.grad).all()
+
+
 def test_reduces_to_lora_when_magnitude_matches_direction_norm(
     base: nn.Linear, config: AdapterConfig
 ) -> None:

@@ -42,6 +42,7 @@ class DoRALinear(AdapterLinear):
     def effective_weight(self) -> torch.Tensor:
         direction = self.base.weight + self.scaling * (self.lora_b @ self.lora_a)
         norm = direction.norm(dim=1, keepdim=True).detach()
+        norm = torch.where(norm == 0, torch.ones_like(norm), norm)
         return self.magnitude.unsqueeze(1) * direction / norm
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

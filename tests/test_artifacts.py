@@ -47,6 +47,26 @@ def test_adapter_roundtrip(method, tiny_causal_lm, tmp_path):
     torch.testing.assert_close(fresh(tokens).logits, tiny_causal_lm(tokens).logits)
 
 
+def test_dora_roundtrip_with_zero_weight_row(tiny_causal_lm, tmp_path):
+    config = apply_overrides(load_config(BASE), method='dora')
+    tiny_causal_lm.config._name_or_path = config.model_name
+    tiny_causal_lm.config._commit_hash = config.model_revision
+    with torch.no_grad():
+        tiny_causal_lm.model.layers[0].self_attn.q_proj.weight[0].zero_()
+    fresh = copy.deepcopy(tiny_causal_lm).eval()
+    tiny_causal_lm.eval()
+    inject_adapters(tiny_causal_lm, 'dora', config.adapter)
+    path = tmp_path / 'adapter.pt'
+    save_adapter(tiny_causal_lm, config, path)
+    restore_adapter(fresh, path)
+    tokens = torch.tensor([[1, 2, 3]])
+    expected = tiny_causal_lm(tokens).logits
+    actual = fresh(tokens).logits
+    assert torch.isfinite(expected).all()
+    assert torch.isfinite(actual).all()
+    torch.testing.assert_close(actual, expected)
+
+
 def test_restore_rejects_wrong_base(tiny_causal_lm, tmp_path):
     config = load_config(BASE)
     inject_adapters(tiny_causal_lm, config.method, config.adapter)
