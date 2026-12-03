@@ -16,6 +16,7 @@ import re
 import torch
 
 from kanlora.data.collate import truncate_prompt
+from kanlora.sql import normalize_sql_whitespace
 
 __all__ = ["count_truncated_prompts", "generate_sql", "normalize_sql"]
 
@@ -51,37 +52,8 @@ def normalize_sql(text: str) -> str:
     if fenced is not None and fenced.group(1).strip():
         # Границу ответа уже задала ограда, а SQL в блоке обычно многострочный:
         # внутри блока режется только по `;`.
-        return _normalize_outside_quotes(fenced.group(1), ";")
-    return _normalize_outside_quotes(text, "\n;")
-
-
-def _normalize_outside_quotes(text: str, cut_chars: str) -> str:
-    """Обрезает SQL и схлопывает пробелы вне кавычек."""
-    result: list[str] = []
-    quote: str | None = None
-    escaped = False
-    pending_space = False
-    for char in text:
-        if quote is not None:
-            result.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote:
-                quote = None
-        elif char in cut_chars:
-            break
-        elif char.isspace():
-            pending_space = bool(result)
-        else:
-            if pending_space:
-                result.append(" ")
-                pending_space = False
-            result.append(char)
-            if char in "'\"":
-                quote = char
-    return "".join(result)
+        return normalize_sql_whitespace(fenced.group(1), cut_chars=";")
+    return normalize_sql_whitespace(text, cut_chars="\n;")
 
 
 def _prompt_budget(max_length: int, max_new_tokens: int) -> int:

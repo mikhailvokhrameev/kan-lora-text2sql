@@ -6,6 +6,7 @@ Spider и PAUQ читаются одним кодом. Здесь закрепл
 и те же примеры.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,19 @@ def test_train_split_is_read(tmp_path: Path) -> None:
 
 def test_eval_split_is_read() -> None:
     assert len(load_examples(ROOT, SPIDER_LAYOUT, "eval")) == 1
+
+
+def test_load_examples_preserves_whitespace_inside_sql_literals(tmp_path: Path) -> None:
+    row = {
+        "db_id": "concert_singer",
+        "question": "Which singers match?",
+        "query": "  SELECT\n  name FROM singer WHERE name = 'O''Brien  Jr.';  ",
+    }
+    (tmp_path / SPIDER_LAYOUT.train_file).write_text(json.dumps([row]), encoding="utf-8")
+
+    [example] = load_examples(tmp_path, SPIDER_LAYOUT, "train")
+
+    assert example.query == "SELECT name FROM singer WHERE name = 'O''Brien  Jr.';"
 
 
 def test_unknown_split_is_rejected() -> None:

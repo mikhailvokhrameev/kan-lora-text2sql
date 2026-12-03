@@ -21,6 +21,7 @@ from typing import Literal
 from kanlora.data.pauq import PAUQ_LAYOUT
 from kanlora.data.schema import DatabaseSchema, load_schemas
 from kanlora.data.spider import SPIDER_LAYOUT, DatasetLayout
+from kanlora.sql import normalize_sql_whitespace
 
 __all__ = [
     "LAYOUTS",
@@ -64,7 +65,7 @@ def load_examples(root: Path, layout: DatasetLayout, split: Split) -> list[Text2
         Text2SqlExample(
             db_id=entry["db_id"],
             question=_text_field(entry, "question", layout).strip(),
-            query=" ".join(_text_field(entry, "query", layout).split()),
+            query=normalize_sql_whitespace(_text_field(entry, "query", layout)),
         )
         for entry in entries
     ]
