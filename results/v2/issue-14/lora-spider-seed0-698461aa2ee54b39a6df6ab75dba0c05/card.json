@@ -1,0 +1,31 @@
+{
+  "source": "results/v2/final/lora-spider-seed0-698461aa2ee54b39a6df6ab75dba0c05/card.json",
+  "checkpoint_sha256": "adb069fff915e4d25a1400ad7f616eb10bc7d68aef7884f120b803c8d28a1105",
+  "previous": {
+    "eval_truncated_prompts": 0,
+    "evaluated": 1034,
+    "exact_match": 0.4912959381044487,
+    "exact_match_by_hardness": {
+      "all": 0.4912959381044487,
+      "easy": 0.7298387096774194,
+      "extra": 0.27710843373493976,
+      "hard": 0.3333333333333333,
+      "medium": 0.5
+    },
+    "execution_accuracy": 0.5212765957446809,
+    "execution_accuracy_reason": null,
+    "truncated_prompts": 36
+  },
+  "exact_match": 0.4912959381044487,
+  "exact_match_by_hardness": {
+    "easy": 0.7298387096774194,
+    "medium": 0.5,
+    "hard": 0.3333333333333333,
+    "extra": 0.27710843373493976,
+    "all": 0.4912959381044487
+  },
+  "execution_accuracy": 0.5212765957446809,
+  "evaluated": 1034,
+  "changed_predictions": 0,
+  "normalizer_sha256": "78304c48b1ce6f846f3b7b19a6bd156ba95f27db83a75ea91e55f2fade0f61f8"
+}
