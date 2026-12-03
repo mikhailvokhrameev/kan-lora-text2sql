@@ -113,12 +113,13 @@ scripts/check_environment.py --data-root data` матрицу можно зап�
 
 ```bash
 set -e
+output=$(mktemp -d results/v2/reproduction.XXXXXX)
 for dataset in spider pauq; do
   for method in lora dora kan_lora none; do
     uv run --locked python scripts/run_experiment.py \
       --config configs/base.yaml --run-kind final \
-      --dataset "$dataset" --method "$method" --seed 0
-done
+      --dataset "$dataset" --method "$method" --seed 0 --output "$output"
+  done
 done
 ```
 
@@ -127,3 +128,10 @@ done
 без карточки обозначают незавершённые прогоны и не входят в таблицу. После
 всех восьми прогонов проверить карточки и артефакты и пересчитать EM/EA из
 предсказаний до построения таблицы.
+
+Соберите таблицу в каталоге повторного эксперимента той же командной сессии:
+
+```bash
+uv run --locked python scripts/make_tables.py \
+  --results "$output/final" --output "$output/tables"
+```
