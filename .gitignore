@@ -11,6 +11,7 @@ results/figures/
 /results/pilot-locked/
 /results/v2/pilot/
 /results/v2/issue-14/
+/results/v2/issue-16.*/
 docs/superpowers/
 *.md
 .vscode
