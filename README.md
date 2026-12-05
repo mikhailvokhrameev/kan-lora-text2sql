@@ -138,6 +138,3 @@ For the reported experiment, use the revision and protocol recorded in the resul
 - [Technical documentation index (Russian)](docs/README.md)
 - [Adapter implementation](docs/adapters.md)
 - [Structural evaluation](docs/exact_match.md) and [SQLite execution evaluation](docs/execution.md)
-- [MIT License](LICENSE)
-
-The primary source for this README is Mikhail Vokhrameev’s course report, `rpz/РПЗ_Вохрамеев_ИУ6-75Б.docx`, particularly Sections 2–7 and the conclusion. The report is kept in the local coursework directory.
