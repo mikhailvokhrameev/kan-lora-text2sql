@@ -6,6 +6,7 @@ Spider и PAUQ читаются одним кодом. Здесь закрепл
 и те же примеры.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,19 @@ def test_train_split_is_read(tmp_path: Path) -> None:
 
 def test_eval_split_is_read() -> None:
     assert len(load_examples(ROOT, SPIDER_LAYOUT, "eval")) == 1
+
+
+def test_load_examples_preserves_whitespace_inside_sql_literals(tmp_path: Path) -> None:
+    row = {
+        "db_id": "concert_singer",
+        "question": "Which singers match?",
+        "query": "  SELECT\n  name FROM singer WHERE name = 'O''Brien  Jr.';  ",
+    }
+    (tmp_path / SPIDER_LAYOUT.train_file).write_text(json.dumps([row]), encoding="utf-8")
+
+    [example] = load_examples(tmp_path, SPIDER_LAYOUT, "train")
+
+    assert example.query == "SELECT name FROM singer WHERE name = 'O''Brien  Jr.';"
 
 
 def test_unknown_split_is_rejected() -> None:
@@ -152,3 +166,24 @@ def test_pauq_eval_split_is_read() -> None:
     examples = load_examples(PAUQ_ROOT, PAUQ_LAYOUT, "eval")
     assert len(examples) == 1
     assert examples[0].question == "Какой стадион самый большой?"
+
+
+def test_indices_match_existing_selection() -> None:
+    from kanlora.data.loaders import select_indices
+
+    examples = list(range(25))
+    import random
+
+    for size in (3, 20, 25, 30):
+        train, validation = select_indices(len(examples), size, 10, 7)
+        expected_train = (sorted(random.Random(7).sample(range(25), size))
+                          if size < 25 else list(range(25)))
+        remaining = [i for i in range(25) if i not in expected_train]
+        expected_validation = (sorted(random.Random(7).sample(remaining, 10))
+                               if len(remaining) > 10 else remaining)
+        assert train == expected_train
+        assert validation == expected_validation
+        assert subsample(examples, size, 7) == expected_train
+        assert validation_subsample(examples, size, 10, 7) == expected_validation
+        assert not set(train) & set(validation)
+        assert train == sorted(train) and validation == sorted(validation)

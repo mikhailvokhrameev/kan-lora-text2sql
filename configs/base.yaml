@@ -2,6 +2,8 @@
 # а не отдельными файлами: 22 почти одинаковых файла — это 22 места, где
 # гиперпараметр может незаметно разойтись между методами.
 model_name: Qwen/Qwen2.5-Coder-0.5B-Instruct
+model_revision: ea3f2471cf1b1f0db85067f1ef93848e38e88c25
+run_kind: final
 data_root: data
 
 method: lora
@@ -37,7 +39,6 @@ train:
   log_every: 20
 
 optimizer:
-  name: adamw
   learning_rate: 2.0e-4
   weight_decay: 0.0
   max_grad_norm: 1.0

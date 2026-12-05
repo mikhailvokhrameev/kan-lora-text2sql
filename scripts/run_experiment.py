@@ -19,30 +19,31 @@ from __future__ import annotations
 
 import argparse
 import sys
-from dataclasses import asdict
+from dataclasses import replace
 from pathlib import Path
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.utils.hub import cached_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from kanlora.adapters.inject import inject_adapters
-from kanlora.analysis.spline_stats import model_nonlinearity
+from kanlora.artifacts import new_run_id, reserve_run_directory, save_adapter, write_predictions
 from kanlora.config import METHODS, apply_overrides, load_config
 from kanlora.data.collate import Collator, build_dataset, build_prompts
 from kanlora.data.loaders import (
     LAYOUTS,
+    database_path,
     load_dataset_schemas,
     load_examples,
-    subsample,
-    validation_subsample,
+    select_indices,
 )
 from kanlora.eval.exact_match import exact_match_by_hardness
-from kanlora.eval.execution import count_available_databases, execution_accuracy
+from kanlora.eval.execution import EvaluationDataError, execution_accuracy, validate_execution_data
 from kanlora.eval.generate import count_truncated_prompts, generate_sql
-from kanlora.eval.latency import measure_latency
-from kanlora.results import build_result_card, file_hashes, write_result_card
+from kanlora.provenance import collect_provenance, require_clean_tracked_tree
+from kanlora.results import build_result_card, write_result_card
 from kanlora.train.loop import set_seed, train
 
 
@@ -52,19 +53,15 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--method", choices=METHODS, help="none — базовая модель без адаптера, только оценка"
     )
+    parser.add_argument("--run-kind", choices=["smoke", "pilot", "final"])
     parser.add_argument("--dataset", choices=["spider", "pauq"])
     parser.add_argument("--seed", type=int)
-    parser.add_argument("--optimizer", dest="optimizer_name", choices=["adamw", "muon"])
-    parser.add_argument(
-        "--no-input-scale",
-        dest="learn_input_scale",
-        action="store_const",
-        const=False,
-        help="абляция: сетка сплайна не растягивается, масштаб входа заморожен на 1.0",
-    )
+    parser.add_argument("--epochs", type=int)
+    parser.add_argument("--select-epoch-by-ea", dest="epoch_selection", action="store_const",
+                        const="validation_ea")
     parser.add_argument("--train-subset", type=int)
     parser.add_argument("--eval-limit", type=int)
-    parser.add_argument("--output", type=Path, default=Path("results"))
+    parser.add_argument("--output", type=Path, default=Path("results/v2"))
     return parser.parse_args()
 
 
@@ -99,6 +96,13 @@ def adapt_and_train(
         list(validation_examples), schemas, tokenizer, config.max_length
     )
 
+    checkpoints = {}
+
+    @torch.no_grad()
+    def snapshot(epoch):
+        checkpoints[epoch] = {name: p.detach().to(device="cpu", copy=True)
+                              for name, p in model.named_parameters() if p.requires_grad}
+
     report = train(
         model=model,
         dataset=dataset,
@@ -107,28 +111,84 @@ def adapt_and_train(
         train_config=config.train,
         device=device,
         validation_dataset=validation_dataset,
+        on_epoch_end=snapshot if config.epoch_selection else None,
     )
     injection_info = {
         "trainable_parameters": injection.trainable_parameters,
         "total_parameters": injection.total_parameters,
         "replaced": list(injection.replaced),
     }
+    if config.epoch_selection:
+        parameters = {name: p for name, p in model.named_parameters() if p.requires_grad}
+        injection_info["epoch_selection"] = select_checkpoint(
+            config, model, tokenizer, schemas, device, validation_examples, parameters, checkpoints
+        )
     return injection_info, report, truncated
 
 
-def nonlinearity_and_latency(config, model, tokenizer, prompt: str, device):
-    """Индекс нелинейности, затем задержка генерации — именно в таком порядке.
+def select_checkpoint(config, model, tokenizer, schemas, device, examples, parameters, checkpoints):
+    prompts = build_prompts(examples, schemas, tokenizer)
+    gold = [example.query for example in examples]
+    db_ids = [example.db_id for example in examples]
+    root = Path(config.data_root) / config.dataset
+    layout = LAYOUTS[config.dataset]
 
-    Генерация замера проходит через адаптеры и расширяет observed_range KAN-LoRA,
-    а индекс мерится по размаху, накопленному за обучение, валидацию и оценку.
-    Задержка мерится без слияния: у LoRA и DoRA после слияния она равна задержке базовой модели
-    (прогон `method: none`), а KAN-LoRA не сливается в принципе.
-    """
-    spline_stats = model_nonlinearity(model) or None
-    report = measure_latency(
-        model, tokenizer, prompt, device=device, max_new_tokens=config.max_new_tokens
+    @torch.no_grad()
+    def restore(epoch):
+        for name, parameter in parameters.items():
+            parameter.copy_(checkpoints[epoch][name])
+
+    scores = []
+    for epoch in sorted(checkpoints):
+        restore(epoch)
+        predicted = generate_sql(
+            model, tokenizer, prompts, device=device, batch_size=config.eval_batch_size,
+            max_new_tokens=config.max_new_tokens, max_length=config.max_length,
+        )
+        score = execution_accuracy(gold, predicted, db_ids, root, layout)
+        scores.append({"epoch": epoch, "execution_accuracy": score})
+    best = max(scores, key=lambda item: (item["execution_accuracy"], -item["epoch"]))
+    restore(best["epoch"])
+    return {"selected_epoch": best["epoch"], "candidates": scores}
+
+
+def validate_run(config, device, eval_examples=None):
+    if config.run_kind != "final":
+        return
+    if device.type != "cuda" or "GTX 1080 Ti" not in torch.cuda.get_device_name(device) or torch.cuda.get_device_capability(device) != (6, 1):
+        raise RuntimeError("final требует целевую GPU GTX 1080 Ti")
+    if config.seed not in (0, 1, 2):
+        raise RuntimeError("final требует seed 0, 1 или 2")
+    if config.eval_limit is not None or (eval_examples is not None and not eval_examples):
+        raise RuntimeError("final требует полный непустой dev")
+
+
+def load_model_and_tokenizer(config):
+    # The fast tokenizer includes its vocabulary and merges in tokenizer.json.
+    # Resolve the required files even if the cached snapshot is partial.
+    tokenizer_files = ("config.json", "tokenizer_config.json", "tokenizer.json")
+    snapshot = None
+    for filename in tokenizer_files:
+        cached_path = cached_file(config.model_name, filename, revision=config.model_revision)
+        path = Path(cached_path) if cached_path else None
+        if (
+            path is None
+            or path.name != filename
+            or path.parent.parent.name != "snapshots"
+            or path.parent.name != config.model_revision
+            or (snapshot is not None and path.parent != snapshot)
+            or not path.is_file()
+        ):
+            raise RuntimeError(f"Файл {filename} не найден в проверенном snapshot токенизатора")
+        # The file may be a symlink to blobs/. The snapshot directory carries its revision.
+        snapshot = path.parent
+    tokenizer = AutoTokenizer.from_pretrained(snapshot, local_files_only=True)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    model = AutoModelForCausalLM.from_pretrained(
+        config.model_name, revision=config.model_revision, dtype=torch.float32
     )
-    return spline_stats, {**asdict(report), "device": device.type}
+    return model, tokenizer, snapshot.name
 
 
 def main() -> int:
@@ -136,16 +196,32 @@ def main() -> int:
     config = apply_overrides(
         load_config(arguments.config),
         method=arguments.method,
+        run_kind=arguments.run_kind,
         dataset=arguments.dataset,
         seed=arguments.seed,
-        optimizer_name=arguments.optimizer_name,
-        learn_input_scale=arguments.learn_input_scale,
         train_subset=arguments.train_subset,
         eval_limit=arguments.eval_limit,
     )
-    print(f"прогон: {config.run_id}")
+    if getattr(arguments, "epoch_selection", None):
+        config = replace(config, epoch_selection=arguments.epoch_selection)
+    epochs = getattr(arguments, "epochs", None)
+    if epochs is not None and epochs <= 0:
+        raise ValueError("--epochs требует положительное число")
+    if epochs is not None:
+        config = replace(config, train=replace(config.train, epochs=epochs))
+    if config.epoch_selection and config.train.epochs != 3:
+        raise ValueError("выбор эпохи требует --epochs 3")
+    if not config.epoch_selection and config.run_kind == "final" and config.method != "none" and config.train.epochs != 2:
+        raise ValueError("итоговый контроль требует две эпохи")
+    run_id = new_run_id(config)
+    run_directory = reserve_run_directory(arguments.output, config.run_kind, run_id)
+    print(f"прогон: {run_id}")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if config.run_kind == "final":
+        require_clean_tracked_tree()
+    if config.epoch_selection:
+        validate_run(config, device)
     set_seed(config.seed)
 
     root = Path(config.data_root) / config.dataset
@@ -153,26 +229,57 @@ def main() -> int:
     schemas = load_dataset_schemas(root, layout)
 
     train_examples, validation_examples = [], []
+    indices = {"train": [], "validation": [], "eval": []}
+    paths = [root / layout.eval_file, root / layout.tables_file]
     if config.method != "none":
         all_train = load_examples(root, layout, "train")
-        train_examples = subsample(all_train, config.train_subset, config.subsample_seed)
-        validation_examples = validation_subsample(
-            all_train, config.train_subset, config.validation_size, config.subsample_seed
+        train_indices, validation_indices = select_indices(
+            len(all_train), config.train_subset, config.validation_size, config.subsample_seed
         )
-    eval_examples = load_examples(root, layout, "eval")
-    if config.eval_limit is not None:
-        eval_examples = eval_examples[: config.eval_limit]
+        indices["train"], indices["validation"] = train_indices, validation_indices
+        train_examples = [all_train[i] for i in train_indices]
+        validation_examples = [all_train[i] for i in validation_indices]
+        paths.append(root / layout.train_file)
+        if config.epoch_selection:
+            if not validation_examples:
+                raise ValueError("выбор эпохи требует непустую валидацию")
+            validation_db_ids = [example.db_id for example in validation_examples]
+            validate_execution_data(
+                [example.query for example in validation_examples], validation_db_ids, root, layout,
+            )
+            paths.extend(database_path(root, layout, db_id) for db_id in sorted(set(validation_db_ids)))
+    def prepare_dev():
+        eval_examples = load_examples(root, layout, "eval")
+        validate_run(config, device, eval_examples)
+        if config.eval_limit is not None:
+            eval_examples = eval_examples[: config.eval_limit]
+        indices["eval"] = list(range(len(eval_examples)))
+        paths.extend(database_path(root, layout, db_id) for db_id in sorted({e.db_id for e in eval_examples}))
 
-    tokenizer = AutoTokenizer.from_pretrained(config.model_name)
-    if tokenizer.pad_token_id is None:
-        tokenizer.pad_token = tokenizer.eos_token
+        gold = [example.query for example in eval_examples]
+        db_ids = [example.db_id for example in eval_examples]
+        execution_reason = None
+        try:
+            validate_execution_data(gold, db_ids, root, layout)
+        except EvaluationDataError as error:
+            if config.run_kind != "smoke":
+                raise
+            execution_reason = str(error)
+        return eval_examples, gold, db_ids, execution_reason
 
-    # fp32 явно и одинаково для всех трёх методов: сравнение по видеопамяти
-    # осмысленно только при одинаковой точности.
-    model = AutoModelForCausalLM.from_pretrained(config.model_name, dtype=torch.float32)
+    if not config.epoch_selection:
+        eval_examples, gold, db_ids, execution_reason = prepare_dev()
+
+    model, tokenizer, tokenizer_revision = load_model_and_tokenizer(config)
+    model_revision = getattr(model.config, "_commit_hash", None)
+    if model_revision != config.model_revision or tokenizer_revision != config.model_revision:
+        raise RuntimeError("Ревизии модели и токенизатора не совпадают с конфигурацией")
     injection, report, truncated = adapt_and_train(
         config, model, tokenizer, train_examples, schemas, device, validation_examples
     )
+    if config.epoch_selection:
+        eval_examples, gold, db_ids, execution_reason = prepare_dev()
+    provenance = collect_provenance(config, device, indices, paths, model_revision, tokenizer_revision)
 
     prompts = build_prompts(eval_examples, schemas, tokenizer)
     eval_truncated = count_truncated_prompts(
@@ -185,51 +292,37 @@ def main() -> int:
         device=device, batch_size=config.eval_batch_size,
         max_new_tokens=config.max_new_tokens, max_length=config.max_length,
     )
-    gold = [example.query for example in eval_examples]
-    db_ids = [example.db_id for example in eval_examples]
-
     hardness = exact_match_by_hardness(gold, predicted, db_ids, root / layout.tables_file)
     metrics = {
         "exact_match": hardness["all"],
         "exact_match_by_hardness": hardness,
         "execution_accuracy": None,
+        "execution_accuracy_reason": execution_reason,
         "truncated_prompts": truncated,
         "eval_truncated_prompts": eval_truncated,
         "evaluated": len(gold),
     }
 
-    # Execution Accuracy требует файлов баз. Их отсутствие — заранее оговорённое
-    # отступление, а не сбой: метрика остаётся null, и это видно в карточке.
-    # Проверяются все уникальные db_id отложенной выборки, а не только первый:
-    # набор ссылается на много разных баз, и первая ничего не говорит про
-    # остальные.
-    unique_db_ids = set(db_ids)
-    available = count_available_databases(root, layout, unique_db_ids)
-    if available == 0:
-        print("файлы баз данных не найдены: Execution Accuracy не считается")
-    else:
-        if available < len(unique_db_ids):
-            print(
-                f"внимание: не найдено баз данных: {len(unique_db_ids) - available} из "
-                f"{len(unique_db_ids)} — Execution Accuracy посчитана частично"
-            )
-        metrics["execution_accuracy"] = execution_accuracy(
-            gold, predicted, db_ids, root, layout
-        )
+    if "epoch_selection" in injection:
+        metrics["epoch_selection"] = injection["epoch_selection"]
 
-    spline_stats, latency = nonlinearity_and_latency(config, model, tokenizer, prompts[0], device)
-    card = build_result_card(
-        config=config,
-        injection=injection,
-        train_report=report,
-        metrics=metrics,
-        spline_stats=spline_stats,
-        latency=latency,
-        data_files=file_hashes(root, [layout.train_file, layout.eval_file, layout.tables_file]),
-        # transformers записывает коммит репозитория модели при загрузке с Hub.
-        model_revision=getattr(model.config, "_commit_hash", None),
-    )
-    path = write_result_card(card, arguments.output)
+    if execution_reason is None:
+        try:
+            metrics["execution_accuracy"] = execution_accuracy(gold, predicted, db_ids, root, layout)
+        except EvaluationDataError as error:
+            if config.run_kind != "smoke":
+                raise
+            metrics["execution_accuracy_reason"] = str(error)
+
+
+    write_predictions(run_directory / "predictions.jsonl", indices["eval"], db_ids, gold, predicted)
+    artifacts = {"predictions": "predictions.jsonl"}
+    if config.method != "none":
+        save_adapter(model, config, run_directory / "adapter.pt")
+        artifacts["adapter"] = "adapter.pt"
+    card = build_result_card(config, injection, report, metrics, run_id=run_id,
+                             provenance=provenance, artifacts=artifacts)
+    path = write_result_card(card, run_directory)
 
     summary = (
         f"Exact Match {metrics['exact_match']:.4f}, "
@@ -240,7 +333,6 @@ def main() -> int:
             f", пик видеопамяти {report.peak_memory_bytes / 2**30:.2f} ГиБ, "
             f"время {report.seconds / 60:.1f} мин"
         )
-    summary += f", задержка {latency['seconds_per_token'] * 1000:.1f} мс/токен"
     print(summary)
     print(f"карточка: {path}")
     return 0

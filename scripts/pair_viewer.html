@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сравнение ответов text-to-SQL</title>
+<style>
+  body { max-width: 76rem; margin: 3rem auto; padding: 0 1rem; font: 16px/1.5 system-ui; color: #202441; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: .45rem; border-bottom: 1px solid #d5d8e2; }
+  label { display: inline-block; margin: .4rem 1rem .4rem 0; }
+  select { max-width: min(96vw, 40rem); }
+  pre { background: #f0f2f7; padding: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  article { border-top: 1px solid #d5d8e2; }
+  #answers { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+  #summary { overflow-x: auto; }
+  .seed-axis { position: relative; display: inline-block; vertical-align: middle;
+    width: min(45vw, 22rem); height: 1.3rem; margin-inline: .5rem; }
+  .seed-axis::before { content: ''; position: absolute; inset: 50% 0 auto; border-top: 1px solid #8890a8; }
+  .seed-axis::after { content: ''; position: absolute; inset: 0 50%; border-left: 1px solid #8890a8; }
+  .seed-dot { position: absolute; z-index: 1; top: 50%; transform: translate(-50%, -50%);
+    width: .65rem; height: .65rem; border-radius: 50%; background: #394ba5; }
+</style>
+<h1>Сравнение ответов text-to-SQL</h1>
+<p id="metadata"></p>
+<div id="summary"></div>
+<h2>Ответы на вопросы</h2>
+<label>Набор и зерно <select id="group"></select></label>
+<label>Исход <select id="filter">
+  <option value="">Все вопросы</option>
+  <option value="kan_only">Только KAN-LoRA</option>
+  <option value="lora_only">Только LoRA</option>
+</select></label>
+<label>Вопрос <select id="question"></select></label>
+<h3 id="prompt"></h3>
+<div id="answers"></div>
+<script type="application/json" id="report">__PAIR_REPORT__</script>
+<script>
+  const byId = id => document.getElementById(id);
+  const report = JSON.parse(byId('report').textContent);
+  const groups = report.groups;
+  const methods = {none: 'Базовая Qwen', lora: 'LoRA', dora: 'DoRA', kan_lora: 'KAN-LoRA'};
+  const number = n => n.toFixed(2);
+  const percent = n => number(n * 100) + '%';
+  function append(parent, tag, value) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    parent.append(node);
+    return node;
+  }
+  function table(headers, rows) {
+    const element = append(byId('summary'), 'table', '');
+    const header = element.insertRow();
+    headers.forEach(value => append(header, 'th', value));
+    rows.forEach(values => {
+      const row = element.insertRow();
+      values.forEach(value => append(row, 'td', value));
+    });
+  }
+  byId('metadata').textContent =
+    (report.historical ? 'Историческая матрица · ' : '') + 'Ревизия ' + report.revision;
+  table(['Набор', 'Seed', 'Обе', 'Только KAN-LoRA', 'Только LoRA', 'Ни одна', 'Δ EA, п. п.', '95% интервал, п. п.'],
+    groups.map(g => [g.dataset, g.seed, g.counts.both, g.counts.kan_only, g.counts.lora_only,
+      g.counts.neither, number(g.delta_pp), g.bootstrap_95_pp.map(number).join(' … ')]));
+  append(byId('summary'), 'p', 'Интервал отражает изменчивость состава dev при бутстрэпе по базам. Точки по зёрнам отражают изменчивость обучения.');
+  const summary = byId('summary');
+  const maxDelta = Math.max(1, ...groups.map(g => Math.abs(g.delta_pp)));
+  for (const dataset of new Set(groups.map(g => g.dataset))) {
+    const values = groups.filter(g => g.dataset === dataset);
+    const deltas = values.map(g => g.delta_pp);
+    const average = deltas.reduce((a, b) => a + b, 0) / deltas.length;
+    append(summary, 'h3', dataset + ' · среднее ' + number(average) + ' п. п. · диапазон ' +
+      number(Math.min(...deltas)) + ' … ' + number(Math.max(...deltas)));
+    for (const g of values) {
+      const row = append(summary, 'p', 'seed ' + g.seed + ' · ' + number(g.delta_pp) + ' п. п. ');
+      const axis = append(row, 'span', '');
+      axis.className = 'seed-axis';
+      axis.title = 'Вертикальная отметка — ноль';
+      const dot = append(axis, 'span', '');
+      dot.className = 'seed-dot';
+      dot.style.left = (50 + 50 * g.delta_pp / maxDelta) + '%';
+    }
+  }
+  table(['Набор', 'Seed', 'Модель', 'EM', 'EA', 'Совпадений', 'Параметры', 'VRAM, ГиБ'],
+    groups.flatMap(g => Object.entries(methods).map(([key, name]) => {
+      const m = g.metrics[key];
+      return [g.dataset, g.seed, name, percent(m.exact_match), percent(m.execution_accuracy),
+        m.matches, m.trainable_parameters ?? '—', m.peak_memory_bytes ? number(m.peak_memory_bytes / 2**30) : '—'];
+    })));
+  if (report.protocol_comparison) {
+    const comparison = report.protocol_comparison;
+    const label = comparison.accepted === 'validation_ea' ? 'выбор эпохи по валидационной EA' : 'две эпохи';
+    append(summary, 'h2', 'Принятый режим — ' + label);
+    table(['Набор', 'Метод', 'Seed', 'Выбранная эпоха', 'Δ EA, п. п.', 'Δ EM, п. п.'],
+      comparison.cells.map(c => [c.dataset, methods[c.method], c.seed,
+        c.selected_epoch, number(c.ea_delta_pp), number(c.em_delta_pp)]));
+  }
+  const groupSelect = byId('group'), filter = byId('filter'), questionSelect = byId('question');
+  groups.forEach((g, index) => groupSelect.add(new Option(g.dataset + ' · seed ' + g.seed, index)));
+  const selectedGroup = () => groups[Number(groupSelect.value)];
+  function showAnswers() {
+    const container = byId('answers');
+    container.replaceChildren();
+    const item = selectedGroup().questions[Number(questionSelect.value)];
+    byId('prompt').textContent = questionSelect.value && item ? item.db_id + ' · ' + item.question : 'Нет вопросов';
+    if (!questionSelect.value || !item) return;
+    for (const [title, answer] of [['Эталон', item.gold], ...Object.entries(methods).map(([key, name]) => [name, item.answers[key]])]) {
+      const block = append(container, 'article', '');
+      append(block, 'h4', title);
+      append(block, 'pre', answer.sql);
+      const verdict = answer.match == null ? '' : answer.match ? 'Совпадение · ' : 'Расхождение · ';
+      append(block, 'p', answer.failed ? 'Ошибка исполнения' : verdict + 'Строк: ' + answer.row_count);
+      if (answer.rows.length) append(block, 'pre', answer.rows.join('\n'));
+    }
+  }
+  function showQuestions() {
+    questionSelect.replaceChildren();
+    const group = selectedGroup();
+    filter.options[0].text = 'Все вопросы (' + group.questions.length + ')';
+    filter.options[1].text = 'Только KAN-LoRA (' + group.counts.kan_only + ')';
+    filter.options[2].text = 'Только LoRA (' + group.counts.lora_only + ')';
+    for (const q of group.questions) {
+      if (!filter.value || filter.value === q.outcome) {
+        questionSelect.add(new Option(q.index + ' · ' + q.question, q.index));
+      }
+    }
+    showAnswers();
+  }
+  groupSelect.onchange = filter.onchange = showQuestions;
+  questionSelect.onchange = showAnswers;
+  showQuestions();
+</script>
+</html>

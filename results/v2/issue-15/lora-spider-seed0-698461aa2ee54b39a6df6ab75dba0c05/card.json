@@ -1,0 +1,19 @@
+{
+  "git_commit": "0cc0af839ef17a8bbacacc2cd1b2c68089c85225",
+  "source_card": "results/v2/final/lora-spider-seed0-698461aa2ee54b39a6df6ab75dba0c05/card.json",
+  "source_predictions": "results/v2/final/lora-spider-seed0-698461aa2ee54b39a6df6ab75dba0c05/predictions.jsonl",
+  "predictions_sha256": "9c86a0efa2b449695085a21b6c587877d3b1afdc4b384c690f4a27c765230076",
+  "execution_sha256": "b2a2ff4640be040a560cf0357758c1c39c3ea12fab670530bf74bfb6dd15312a",
+  "evaluated": 1034,
+  "old_execution_accuracy": 0.5212765957446809,
+  "execution_accuracy": 0.5212765957446809,
+  "changed": [],
+  "exact_match": 0.4912959381044487,
+  "exact_match_by_hardness": {
+    "all": 0.4912959381044487,
+    "easy": 0.7298387096774194,
+    "extra": 0.27710843373493976,
+    "hard": 0.3333333333333333,
+    "medium": 0.5
+  }
+}

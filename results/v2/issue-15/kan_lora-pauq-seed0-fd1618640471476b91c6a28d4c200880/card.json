@@ -1,0 +1,19 @@
+{
+  "git_commit": "0cc0af839ef17a8bbacacc2cd1b2c68089c85225",
+  "source_card": "results/v2/final/kan_lora-pauq-seed0-fd1618640471476b91c6a28d4c200880/card.json",
+  "source_predictions": "results/v2/final/kan_lora-pauq-seed0-fd1618640471476b91c6a28d4c200880/predictions.jsonl",
+  "predictions_sha256": "557831b971c9c66ca120cf0eaccf0b268bf472ea9a294c521e5fd0a04e62f117",
+  "execution_sha256": "b2a2ff4640be040a560cf0357758c1c39c3ea12fab670530bf74bfb6dd15312a",
+  "evaluated": 1076,
+  "old_execution_accuracy": 0.38661710037174724,
+  "execution_accuracy": 0.38661710037174724,
+  "changed": [],
+  "exact_match": 0.37825278810408924,
+  "exact_match_by_hardness": {
+    "all": 0.37825278810408924,
+    "easy": 0.5230769230769231,
+    "extra": 0.18497109826589594,
+    "hard": 0.34615384615384615,
+    "medium": 0.38177874186550975
+  }
+}

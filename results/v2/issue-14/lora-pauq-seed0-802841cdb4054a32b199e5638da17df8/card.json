@@ -1,0 +1,31 @@
+{
+  "source": "results/v2/final/lora-pauq-seed0-802841cdb4054a32b199e5638da17df8/card.json",
+  "checkpoint_sha256": "117e025fdf3a4352dd481336296baf58cc7e33daeb63251fdf0c4b4f81e22813",
+  "previous": {
+    "eval_truncated_prompts": 0,
+    "evaluated": 1076,
+    "exact_match": 0.35780669144981414,
+    "exact_match_by_hardness": {
+      "all": 0.35780669144981414,
+      "easy": 0.47307692307692306,
+      "extra": 0.19653179190751446,
+      "hard": 0.33516483516483514,
+      "medium": 0.36225596529284165
+    },
+    "execution_accuracy": 0.36338289962825276,
+    "execution_accuracy_reason": null,
+    "truncated_prompts": 29
+  },
+  "exact_match": 0.35780669144981414,
+  "exact_match_by_hardness": {
+    "easy": 0.47307692307692306,
+    "medium": 0.36225596529284165,
+    "hard": 0.33516483516483514,
+    "extra": 0.19653179190751446,
+    "all": 0.35780669144981414
+  },
+  "execution_accuracy": 0.36338289962825276,
+  "evaluated": 1076,
+  "changed_predictions": 0,
+  "normalizer_sha256": "78304c48b1ce6f846f3b7b19a6bd156ba95f27db83a75ea91e55f2fade0f61f8"
+}

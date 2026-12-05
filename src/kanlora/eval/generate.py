@@ -16,10 +16,10 @@ import re
 import torch
 
 from kanlora.data.collate import truncate_prompt
+from kanlora.sql import normalize_sql_whitespace
 
 __all__ = ["count_truncated_prompts", "generate_sql", "normalize_sql"]
 
-_WHITESPACE = re.compile(r"\s+")
 # Первый Markdown-блок: ``` в начале строки (как требует Markdown; ограда
 # посреди строки блоком не считается), необязательный тег языка до перевода
 # строки (с пробелами вокруг и \r\n), содержимое до закрывающей ограды или до
@@ -31,7 +31,7 @@ _FENCED_BLOCK = re.compile(
 
 
 def normalize_sql(text: str) -> str:
-    """Обрезает продолжение после запроса и приводит пробелы к одному виду.
+    """Обрезает продолжение после запроса и схлопывает пробелы вне кавычек.
 
     Если в тексте есть Markdown-блок кода (```sql ... ``` или ``` ... ```,
     ограда в начале строки) с непустым содержимым, берётся содержимое первого
@@ -52,37 +52,8 @@ def normalize_sql(text: str) -> str:
     if fenced is not None and fenced.group(1).strip():
         # Границу ответа уже задала ограда, а SQL в блоке обычно многострочный:
         # внутри блока режется только по `;`.
-        head = _cut_outside_quotes(fenced.group(1), ";")
-    else:
-        # Пустой блок (например, запрос и за ним одинокая ```) ответом не
-        # считается — действует правило без ограды.
-        head = _cut_outside_quotes(text, "\n;")
-    return _WHITESPACE.sub(" ", head).strip()
-
-
-def _cut_outside_quotes(text: str, cut_chars: str) -> str:
-    """Возвращает префикс `text` до первого символа из `cut_chars` вне кавычек.
-
-    Отслеживает состояние «внутри одинарной/двойной кавычки» посимвольно и
-    учитывает экранирование (`\\'`, `\\"`), чтобы не закрыть строковый литерал
-    раньше времени.
-    """
-    quote: str | None = None
-    escaped = False
-    for index, char in enumerate(text):
-        if quote is not None:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote:
-                quote = None
-            continue
-        if char in "'\"":
-            quote = char
-        elif char in cut_chars:
-            return text[:index]
-    return text
+        return normalize_sql_whitespace(fenced.group(1), cut_chars=";")
+    return normalize_sql_whitespace(text, cut_chars="\n;")
 
 
 def _prompt_budget(max_length: int, max_new_tokens: int) -> int:

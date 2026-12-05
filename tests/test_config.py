@@ -61,16 +61,8 @@ def test_train_seed_follows_the_run_seed(config: ExperimentConfig) -> None:
     assert apply_overrides(config, seed=7).train.seed == 7
 
 
-def test_run_id_encodes_the_whole_experiment_cell(config: ExperimentConfig) -> None:
-    """Имя прогона обязано различать все 22 ячейки матрицы."""
-    changed = apply_overrides(config, method="kan_lora", dataset="pauq", seed=2)
-    assert changed.run_id == "kan_lora-pauq-adamw-seed2"
-
-    muon = apply_overrides(config, method="lora", dataset="spider", optimizer_name="muon")
-    assert muon.run_id == "lora-spider-muon-seed0"
-
-    ablation = apply_overrides(config, method="kan_lora", learn_input_scale=False)
-    assert ablation.run_id.endswith("-no-input-scale")
+def test_config_has_no_computed_run_id(config: ExperimentConfig) -> None:
+    assert not hasattr(config, "run_id")
 
 
 def test_serialization_round_trips(config: ExperimentConfig, tmp_path: Path) -> None:
@@ -98,13 +90,26 @@ def test_baseline_method_none_is_a_valid_method(config: ExperimentConfig) -> Non
     assert apply_overrides(config, method="none").method == "none"
 
 
-def test_baseline_run_id_does_not_name_an_optimizer(config: ExperimentConfig) -> None:
-    """Без обучения оптимизатора нет; имя прогона не должно его упоминать."""
-    baseline = apply_overrides(config, method="none", dataset="pauq", seed=1)
-    assert baseline.run_id == "none-pauq-seed1"
-    assert apply_overrides(baseline, learn_input_scale=False).run_id == "none-pauq-seed1"
-
-
 def test_unknown_method_is_rejected(config: ExperimentConfig) -> None:
     with pytest.raises(ValueError, match="method"):
         apply_overrides(config, method="qlora")
+
+
+@pytest.mark.parametrize('field', ['model_revision', 'run_kind'])
+def test_provenance_fields_are_required_in_yaml(tmp_path, field):
+    raw = yaml.safe_load(BASE.read_text())
+    del raw[field]
+    path = tmp_path / 'config.yaml'
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(KeyError, match=field):
+        load_config(path)
+
+
+def test_revision_and_run_kind_are_validated(config):
+    with pytest.raises(ValueError, match='model_revision'):
+        dataclasses.replace(config, model_revision='main')
+    with pytest.raises(ValueError, match='run_kind'):
+        dataclasses.replace(config, run_kind='unknown')
+    smoke = load_config(BASE.parent / 'smoke.yaml')
+    assert smoke.model_revision == config.model_revision
+    assert (config.run_kind, smoke.run_kind) == ('final', 'smoke')

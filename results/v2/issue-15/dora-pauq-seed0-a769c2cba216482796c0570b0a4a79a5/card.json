@@ -1,0 +1,19 @@
+{
+  "git_commit": "0cc0af839ef17a8bbacacc2cd1b2c68089c85225",
+  "source_card": "results/v2/final/dora-pauq-seed0-a769c2cba216482796c0570b0a4a79a5/card.json",
+  "source_predictions": "results/v2/final/dora-pauq-seed0-a769c2cba216482796c0570b0a4a79a5/predictions.jsonl",
+  "predictions_sha256": "8dab5158a07552e0e4528ffc15da50def9e43e27d9512e9a998c472c7d4fef0c",
+  "execution_sha256": "b2a2ff4640be040a560cf0357758c1c39c3ea12fab670530bf74bfb6dd15312a",
+  "evaluated": 1076,
+  "old_execution_accuracy": 0.36617100371747213,
+  "execution_accuracy": 0.36617100371747213,
+  "changed": [],
+  "exact_match": 0.35687732342007433,
+  "exact_match_by_hardness": {
+    "all": 0.35687732342007433,
+    "easy": 0.47692307692307695,
+    "extra": 0.2023121387283237,
+    "hard": 0.3241758241758242,
+    "medium": 0.3600867678958785
+  }
+}
