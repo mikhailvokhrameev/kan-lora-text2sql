@@ -330,9 +330,10 @@ def test_run_kind_cli_override_and_default_output(module, monkeypatch):
 
 
 def test_epoch_selection_cli(module, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["run_experiment.py", "--select-epoch-by-ea", "--seed", "2"])
+    monkeypatch.setattr(sys, "argv", ["run_experiment.py", "--select-epoch-by-ea", "--epochs", "3", "--seed", "2"])
     args = module.parse_arguments()
     assert args.epoch_selection == "validation_ea"
+    assert args.epochs == 3
     assert args.seed == 2
 
 

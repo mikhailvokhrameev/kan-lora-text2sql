@@ -56,6 +56,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--run-kind", choices=["smoke", "pilot", "final"])
     parser.add_argument("--dataset", choices=["spider", "pauq"])
     parser.add_argument("--seed", type=int)
+    parser.add_argument("--epochs", type=int)
     parser.add_argument("--select-epoch-by-ea", dest="epoch_selection", action="store_const",
                         const="validation_ea")
     parser.add_argument("--train-subset", type=int)
@@ -151,14 +152,14 @@ def select_checkpoint(config, model, tokenizer, schemas, device, examples, param
     return {"selected_epoch": best["epoch"], "candidates": scores}
 
 
-def validate_run(config, device, eval_examples):
+def validate_run(config, device, eval_examples=None):
     if config.run_kind != "final":
         return
     if device.type != "cuda" or "GTX 1080 Ti" not in torch.cuda.get_device_name(device) or torch.cuda.get_device_capability(device) != (6, 1):
         raise RuntimeError("final требует целевую GPU GTX 1080 Ti")
     if config.seed not in (0, 1, 2):
         raise RuntimeError("final требует seed 0, 1 или 2")
-    if config.eval_limit is not None or not eval_examples:
+    if config.eval_limit is not None or (eval_examples is not None and not eval_examples):
         raise RuntimeError("final требует полный непустой dev")
 
 
@@ -203,8 +204,15 @@ def main() -> int:
     )
     if getattr(arguments, "epoch_selection", None):
         config = replace(config, epoch_selection=arguments.epoch_selection)
-    if config.epoch_selection:
-        config = replace(config, train=replace(config.train, epochs=3))
+    epochs = getattr(arguments, "epochs", None)
+    if epochs is not None and epochs <= 0:
+        raise ValueError("--epochs требует положительное число")
+    if epochs is not None:
+        config = replace(config, train=replace(config.train, epochs=epochs))
+    if config.epoch_selection and config.train.epochs != 3:
+        raise ValueError("выбор эпохи требует --epochs 3")
+    if not config.epoch_selection and config.run_kind == "final" and config.method != "none" and config.train.epochs != 2:
+        raise ValueError("итоговый контроль требует две эпохи")
     run_id = new_run_id(config)
     run_directory = reserve_run_directory(arguments.output, config.run_kind, run_id)
     print(f"прогон: {run_id}")
@@ -212,6 +220,8 @@ def main() -> int:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if config.run_kind == "final":
         require_clean_tracked_tree()
+    if config.epoch_selection:
+        validate_run(config, device)
     set_seed(config.seed)
 
     root = Path(config.data_root) / config.dataset
@@ -238,29 +248,38 @@ def main() -> int:
                 [example.query for example in validation_examples], validation_db_ids, root, layout,
             )
             paths.extend(database_path(root, layout, db_id) for db_id in sorted(set(validation_db_ids)))
-    eval_examples = load_examples(root, layout, "eval")
-    validate_run(config, device, eval_examples)
-    if config.eval_limit is not None:
-        eval_examples = eval_examples[: config.eval_limit]
-    indices["eval"] = list(range(len(eval_examples)))
-    paths.extend(database_path(root, layout, db_id) for db_id in sorted({e.db_id for e in eval_examples}))
+    def prepare_dev():
+        eval_examples = load_examples(root, layout, "eval")
+        validate_run(config, device, eval_examples)
+        if config.eval_limit is not None:
+            eval_examples = eval_examples[: config.eval_limit]
+        indices["eval"] = list(range(len(eval_examples)))
+        paths.extend(database_path(root, layout, db_id) for db_id in sorted({e.db_id for e in eval_examples}))
 
-    gold = [example.query for example in eval_examples]
-    db_ids = [example.db_id for example in eval_examples]
-    execution_reason = None
-    try:
-        validate_execution_data(gold, db_ids, root, layout)
-    except EvaluationDataError as error:
-        if config.run_kind != "smoke":
-            raise
-        execution_reason = str(error)
+        gold = [example.query for example in eval_examples]
+        db_ids = [example.db_id for example in eval_examples]
+        execution_reason = None
+        try:
+            validate_execution_data(gold, db_ids, root, layout)
+        except EvaluationDataError as error:
+            if config.run_kind != "smoke":
+                raise
+            execution_reason = str(error)
+        return eval_examples, gold, db_ids, execution_reason
+
+    if not config.epoch_selection:
+        eval_examples, gold, db_ids, execution_reason = prepare_dev()
 
     model, tokenizer, tokenizer_revision = load_model_and_tokenizer(config)
     model_revision = getattr(model.config, "_commit_hash", None)
-    provenance = collect_provenance(config, device, indices, paths, model_revision, tokenizer_revision)
+    if model_revision != config.model_revision or tokenizer_revision != config.model_revision:
+        raise RuntimeError("Ревизии модели и токенизатора не совпадают с конфигурацией")
     injection, report, truncated = adapt_and_train(
         config, model, tokenizer, train_examples, schemas, device, validation_examples
     )
+    if config.epoch_selection:
+        eval_examples, gold, db_ids, execution_reason = prepare_dev()
+    provenance = collect_provenance(config, device, indices, paths, model_revision, tokenizer_revision)
 
     prompts = build_prompts(eval_examples, schemas, tokenizer)
     eval_truncated = count_truncated_prompts(
