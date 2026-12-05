@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 from collections import Counter, defaultdict
+from fractions import Fraction
 from pathlib import Path
 from random import Random
 from statistics import mean
@@ -12,6 +13,7 @@ from statistics import mean
 from make_tables import METHODS, _conditions, load_cards, validate_comparability
 
 from kanlora.data.loaders import LAYOUTS, database_path, load_examples
+from kanlora.eval.exact_match import exact_match
 from kanlora.eval.execution import _outer_order_by, execute_query, results_match
 
 HISTORICAL_REVISION = "068b22a3cfa92c4b29986c9bb7b990a436a993b1"
@@ -58,20 +60,17 @@ def display(sql, result):
             "row_count": len(result.rows or [])}
 
 
-def build_group(directory, root, dataset, seed, cards, historical):
+def build_group(predictions_by_run, root, dataset, seed, cards, historical):
     layout = LAYOUTS[dataset]
     dataset_root = root / dataset
     checked_path(dataset_root / layout.eval_file, cards["none"], root)
+    tables = dataset_root / layout.tables_file
+    checked_path(tables, cards["none"], root)
     examples = load_examples(dataset_root, layout, "eval")
-    predictions = {}
-    for method, card in cards.items():
-        run_id = card["run_id"]
-        if Path(run_id).name != run_id or run_id in ("", ".", ".."):
-            raise ValueError(f"недопустимый run_id: {run_id}")
-        path = directory / run_id / card["artifacts"]["predictions"]
-        predictions[method] = [json.loads(line) for line in path.read_text().splitlines()]
-        if [row["index"] for row in predictions[method]] != list(range(len(examples))):
-            raise ValueError(f"{path}: требуется полный dev в исходном порядке")
+    predictions = {method: predictions_by_run[card["run_id"]] for method, card in cards.items()}
+    for method, rows in predictions.items():
+        if [row["index"] for row in rows] != list(range(len(examples))):
+            raise ValueError(f"{dataset}/{method}/{seed}: требуется полный dev в исходном порядке")
     databases = {
         db_id: database_path(dataset_root, layout, db_id)
         for db_id in sorted({example.db_id for example in examples})
@@ -117,14 +116,29 @@ def build_group(directory, root, dataset, seed, cards, historical):
                            "peak_memory_bytes": card["peak_memory_bytes"]}
         if wins[method] / len(questions) != metrics[method]["execution_accuracy"]:
             raise ValueError(f"{dataset}/{method}/{seed}: пересчитанная EA отличается от карточки")
+        recomputed_em = exact_match(
+            [row["gold_sql"] for row in predictions[method]],
+            [row["predicted_sql"] for row in predictions[method]],
+            [row["db_id"] for row in predictions[method]], tables,
+        )
+        if recomputed_em != metrics[method]["exact_match"]:
+            raise ValueError(f"{dataset}/{method}/{seed}: пересчитанная EM отличается от карточки")
     return {"dataset": dataset, "seed": seed, "counts": counts, "questions": questions,
             "metrics": metrics, "delta_pp": 100 * (counts["kan_only"] - counts["lora_only"]) / len(questions),
             "bootstrap_95_pp": paired_interval(questions)}
 
 
 def build_report(directory, root, seeds, historical):
-    cards = load_cards(directory)
+    predictions_by_run = {}
+    cards = load_cards(directory, predictions_by_run=predictions_by_run)
     validate_comparability(cards, allow_multiple_seeds=True)
+    for card in cards:
+        provenance = card["provenance"]
+        if (card["config"]["run_kind"] != "final" or not provenance["device"].startswith("cuda")
+                or "GTX 1080 Ti" not in provenance["gpu_name"]
+                or provenance["compute_capability"] != [6, 1]
+                or provenance.get("tracked_tree_dirty") is not False):
+            raise ValueError("сводка требует полные итоговые прогоны GTX 1080 Ti на чистой ревизии")
     by_cell = {(card["dataset"], card["method"], card["seed"]): card for card in cards}
     baseline_seed = {}
     for dataset in LAYOUTS:
@@ -144,38 +158,77 @@ def build_report(directory, root, seeds, historical):
         for seed in seeds:
             group = {method: by_cell[dataset, method, seed] for method in ADAPTERS}
             group["none"] = by_cell[dataset, "none", baseline_seed[dataset]]
-            groups.append(build_group(directory, root, dataset, seed, group, historical))
+            groups.append(build_group(predictions_by_run, root, dataset, seed, group, historical))
     return {"historical": historical, "revision": revisions.pop(), "groups": groups}
 
 
-def compare_protocols(control_dir, candidate_dir, seeds):
+def compare_protocols(control_dir, candidate_dir, control_report, candidate_report, root):
     def training_cells(directory):
         cards = load_cards(directory)
         validate_comparability(cards, allow_multiple_seeds=True)
         return {(c["dataset"], c["method"], c["seed"]): c for c in cards if c["method"] != "none"}
 
     control, candidate = map(training_cells, (control_dir, candidate_dir))
-    expected = {(dataset, method, seed) for dataset in LAYOUTS for method in ADAPTERS for seed in seeds}
-    if control.keys() != expected or candidate.keys() != expected:
-        raise ValueError("для сравнения протоколов нужны все адаптеры на общих зёрнах")
+    def group_index(report):
+        return {(group["dataset"], group["seed"]): group for group in report["groups"]}
+
+    control_groups = group_index(control_report)
+    candidate_groups = group_index(candidate_report)
+    for key, group in control_groups.items():
+        before = [q["answers"]["none"]["sql"] for q in group["questions"]]
+        after = [q["answers"]["none"]["sql"] for q in candidate_groups[key]["questions"]]
+        if before != after:
+            raise ValueError(f"{key}: требуется копия одной и той же базовой оценки")
+
+    validation_paths = {}
+    for dataset in LAYOUTS:
+        layout = LAYOUTS[dataset]
+        dataset_root = root / dataset
+        train = load_examples(dataset_root, layout, "train")
+        card = candidate[dataset, ADAPTERS[0], 0]
+        checked_path(dataset_root / layout.train_file, card, root)
+        indices = card["provenance"]["indices"]
+        selected = indices["validation"]
+        if not selected or len(selected) != len(set(selected)) or set(selected) & set(indices["train"]):
+            raise ValueError(f"{dataset}: некорректная валидационная подвыборка")
+        paths = {database_path(dataset_root, layout, train[index].db_id) for index in selected}
+        for path in paths:
+            checked_path(path, card, root)
+        validation_paths[dataset] = paths
 
     rows = []
-    for key in sorted(expected):
+    for key in sorted(control):
+        dataset, method, seed = key
+        before = control_groups[dataset, seed]
+        after = candidate_groups[dataset, seed]
+        ea_delta_pp = Fraction(100 * (after["metrics"][method]["matches"] - before["metrics"][method]["matches"]),
+                               len(before["questions"]))
         baseline, selected = control[key], candidate[key]
         left = _conditions(baseline, baseline_pair=False, kan_pair=True)
         right = _conditions(selected, baseline_pair=False, kan_pair=True)
         if (left.pop("config.train.epochs") != 2 or right.pop("config.train.epochs") != 3
                 or right.pop("config.epoch_selection", None) != "validation_ea"):
             raise ValueError(f"{key}: требуется контроль двух эпох и выбор из трёх по EA")
-        for field in right.keys() - left.keys():
-            if field.startswith("provenance.file_hashes."):
+        for path in validation_paths[dataset]:
+            saved_path = Path(selected["config"]["data_root"]) / path.relative_to(root)
+            field = f"provenance.file_hashes.{saved_path}"
+            if field not in right:
+                raise ValueError(f"{key}: нет хэша валидационной базы {saved_path}")
+            if field not in left:
                 right.pop(field)
         if left != right:
             raise ValueError(f"{key}: условия контроля и выбора эпохи различаются")
-        selected_epoch = selected["metrics"]["epoch_selection"]["selected_epoch"]
+        selection = selected["metrics"]["epoch_selection"]
+        scores = selection["candidates"]
+        if ([score["epoch"] for score in scores] != [1, 2, 3]
+                or any(not 0 <= score["execution_accuracy"] <= 1 for score in scores)):
+            raise ValueError(f"{key}: некорректные валидационные оценки")
+        selected_epoch = selection["selected_epoch"]
+        if selected_epoch != max(scores, key=lambda score: score["execution_accuracy"])["epoch"]:
+            raise ValueError(f"{key}: выбранная эпоха не следует правилу валидационной EA")
         rows.append({
             "dataset": key[0], "method": key[1], "seed": key[2], "selected_epoch": selected_epoch,
-            "ea_delta_pp": 100 * (selected["metrics"]["execution_accuracy"] - baseline["metrics"]["execution_accuracy"]),
+            "ea_delta_pp": ea_delta_pp,
             "em_delta_pp": 100 * (selected["metrics"]["exact_match"] - baseline["metrics"]["exact_match"]),
         })
 
@@ -187,6 +240,11 @@ def compare_protocols(control_dir, candidate_dir, seeds):
                                                          if row["method"] == "kan_lora")}
     accept = all(item["mean_ea_delta_pp"] > 0 and item["kan_lora_ea_delta_pp"] >= 0
                  for item in datasets.values())
+    for item in datasets.values():
+        for key in item:
+            item[key] = float(item[key])
+    for row in rows:
+        row["ea_delta_pp"] = float(row["ea_delta_pp"])
     return {"accepted": "validation_ea" if accept else "two_epochs", "datasets": datasets, "cells": rows}
 
 
@@ -202,16 +260,14 @@ def main():
     seeds = sorted(set(args.seeds or ([0] if args.historical else [0, 1, 2])))
     if args.historical and seeds != [0]:
         parser.error("историческая матрица содержит только seed=0")
-    results = args.results
-    comparison = None
+    if args.candidate and (args.historical or seeds != [0, 1, 2]):
+        parser.error("сравнение протоколов требует новую матрицу с зёрнами 0, 1, 2")
+    report = build_report(args.results, args.data_root, seeds, args.historical)
     if args.candidate:
-        if args.historical or seeds != [0, 1, 2]:
-            parser.error("сравнение протоколов требует новую матрицу с зёрнами 0, 1, 2")
-        comparison = compare_protocols(results, args.candidate, seeds)
+        candidate = build_report(args.candidate, args.data_root, seeds, historical=False)
+        comparison = compare_protocols(args.results, args.candidate, report, candidate, args.data_root)
         if comparison["accepted"] == "validation_ea":
-            results = args.candidate
-    report = build_report(results, args.data_root, seeds, args.historical)
-    if comparison:
+            report = candidate
         report["protocol_comparison"] = comparison
     args.output.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(report, ensure_ascii=False)

@@ -11,7 +11,7 @@ from kanlora.data.loaders import LAYOUTS
 METHODS = ("none", "lora", "dora", "kan_lora")
 
 
-def load_cards(directory: Path) -> list[dict]:
+def load_cards(directory: Path, *, predictions_by_run: dict | None = None) -> list[dict]:
     directory = Path(directory)
     cards = []
     allowed = set()
@@ -39,6 +39,11 @@ def load_cards(directory: Path) -> list[dict]:
             raise ValueError(f"{path}: отсутствует file_hashes оценочной SQLite")
         allowed.add(path)
         allowed.update(path.parent / name for name in artifacts.values())
+        if predictions_by_run is not None:
+            run_id = card["run_id"]
+            if run_id in predictions_by_run:
+                raise ValueError(f"{path}: повтор run_id {run_id}")
+            predictions_by_run[run_id] = predictions
         cards.append(card)
     for path in sorted(directory.rglob("*.json")):
         if path not in allowed:
