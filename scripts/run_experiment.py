@@ -97,12 +97,11 @@ def adapt_and_train(
     )
 
     checkpoints = {}
-    parameters = {name: p for name, p in model.named_parameters() if p.requires_grad}
 
     @torch.no_grad()
     def snapshot(epoch):
         checkpoints[epoch] = {name: p.detach().to(device="cpu", copy=True)
-                              for name, p in parameters.items()}
+                              for name, p in model.named_parameters() if p.requires_grad}
 
     report = train(
         model=model,
@@ -120,6 +119,7 @@ def adapt_and_train(
         "replaced": list(injection.replaced),
     }
     if config.epoch_selection:
+        parameters = {name: p for name, p in model.named_parameters() if p.requires_grad}
         injection_info["epoch_selection"] = select_checkpoint(
             config, model, tokenizer, schemas, device, validation_examples, parameters, checkpoints
         )
