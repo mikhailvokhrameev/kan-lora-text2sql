@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -100,6 +101,7 @@ def train(
     train_config: TrainConfig,
     device: torch.device,
     validation_dataset: list[dict[str, list[int]]] | None = None,
+    on_epoch_end: Callable[[int], None] | None = None,
 ) -> TrainReport:
     set_seed(train_config.seed)
     model.to(device)
@@ -176,6 +178,11 @@ def train(
 
         report.epoch_losses.append(epoch_total / max(epoch_batches, 1))
         validate()
+
+        if on_epoch_end is not None:
+            snapshot_started = time.perf_counter()
+            on_epoch_end(epoch + 1)
+            validation_seconds += time.perf_counter() - snapshot_started
 
         print(
             f"эпоха {epoch + 1}/{train_config.epochs}: "

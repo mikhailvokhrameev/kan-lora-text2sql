@@ -44,6 +44,7 @@ class ExperimentConfig:
     adapter: AdapterConfig
     train: TrainConfig
     optimizer: OptimizerConfig
+    epoch_selection: str | None = None
 
     def __post_init__(self) -> None:
         import re
@@ -51,6 +52,10 @@ class ExperimentConfig:
             raise ValueError("model_revision должен быть полным SHA коммита")
         if self.run_kind not in ("smoke", "pilot", "final"):
             raise ValueError("неизвестный run_kind")
+        if self.epoch_selection not in (None, "validation_ea"):
+            raise ValueError("неизвестный режим выбора эпохи")
+        if self.epoch_selection == "validation_ea" and (self.method == "none" or self.validation_size <= 0):
+            raise ValueError("выбор эпохи требует адаптер и валидационную подвыборку")
         if self.method not in METHODS:
             raise ValueError(f"method={self.method!r}: допустимы {', '.join(METHODS)}")
 
@@ -75,6 +80,7 @@ def load_config(path: Path) -> ExperimentConfig:
         adapter=AdapterConfig(**raw["adapter"]),
         train=TrainConfig(seed=raw["seed"], **raw["train"]),
         optimizer=OptimizerConfig(**raw["optimizer"]),
+        epoch_selection=raw.get("epoch_selection"),
     )
 
 
@@ -107,5 +113,7 @@ def apply_overrides(
 
 def config_to_dict(config: ExperimentConfig) -> dict:
     data = asdict(config)
+    if config.epoch_selection is None:
+        data.pop("epoch_selection")
     data["train"].pop("seed", None)  # зерно живёт на верхнем уровне
     return data

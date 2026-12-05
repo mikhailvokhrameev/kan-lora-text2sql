@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import torch
@@ -55,6 +56,8 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--run-kind", choices=["smoke", "pilot", "final"])
     parser.add_argument("--dataset", choices=["spider", "pauq"])
     parser.add_argument("--seed", type=int)
+    parser.add_argument("--select-epoch-by-ea", dest="epoch_selection", action="store_const",
+                        const="validation_ea")
     parser.add_argument("--train-subset", type=int)
     parser.add_argument("--eval-limit", type=int)
     parser.add_argument("--output", type=Path, default=Path("results/v2"))
@@ -92,6 +95,14 @@ def adapt_and_train(
         list(validation_examples), schemas, tokenizer, config.max_length
     )
 
+    checkpoints = {}
+    parameters = {name: p for name, p in model.named_parameters() if p.requires_grad}
+
+    @torch.no_grad()
+    def snapshot(epoch):
+        checkpoints[epoch] = {name: p.detach().to(device="cpu", copy=True)
+                              for name, p in parameters.items()}
+
     report = train(
         model=model,
         dataset=dataset,
@@ -100,13 +111,44 @@ def adapt_and_train(
         train_config=config.train,
         device=device,
         validation_dataset=validation_dataset,
+        on_epoch_end=snapshot if config.epoch_selection else None,
     )
     injection_info = {
         "trainable_parameters": injection.trainable_parameters,
         "total_parameters": injection.total_parameters,
         "replaced": list(injection.replaced),
     }
+    if config.epoch_selection:
+        injection_info["epoch_selection"] = select_checkpoint(
+            config, model, tokenizer, schemas, device, validation_examples, parameters, checkpoints
+        )
     return injection_info, report, truncated
+
+
+def select_checkpoint(config, model, tokenizer, schemas, device, examples, parameters, checkpoints):
+    prompts = build_prompts(examples, schemas, tokenizer)
+    gold = [example.query for example in examples]
+    db_ids = [example.db_id for example in examples]
+    root = Path(config.data_root) / config.dataset
+    layout = LAYOUTS[config.dataset]
+
+    @torch.no_grad()
+    def restore(epoch):
+        for name, parameter in parameters.items():
+            parameter.copy_(checkpoints[epoch][name])
+
+    scores = []
+    for epoch in sorted(checkpoints):
+        restore(epoch)
+        predicted = generate_sql(
+            model, tokenizer, prompts, device=device, batch_size=config.eval_batch_size,
+            max_new_tokens=config.max_new_tokens, max_length=config.max_length,
+        )
+        score = execution_accuracy(gold, predicted, db_ids, root, layout)
+        scores.append({"epoch": epoch, "execution_accuracy": score})
+    best = max(scores, key=lambda item: (item["execution_accuracy"], -item["epoch"]))
+    restore(best["epoch"])
+    return {"selected_epoch": best["epoch"], "candidates": scores}
 
 
 def validate_run(config, device, eval_examples):
@@ -114,8 +156,8 @@ def validate_run(config, device, eval_examples):
         return
     if device.type != "cuda" or "GTX 1080 Ti" not in torch.cuda.get_device_name(device) or torch.cuda.get_device_capability(device) != (6, 1):
         raise RuntimeError("final требует целевую GPU GTX 1080 Ti")
-    if config.seed != 0:
-        raise RuntimeError("final требует seed 0")
+    if config.seed not in (0, 1, 2):
+        raise RuntimeError("final требует seed 0, 1 или 2")
     if config.eval_limit is not None or not eval_examples:
         raise RuntimeError("final требует полный непустой dev")
 
@@ -159,6 +201,10 @@ def main() -> int:
         train_subset=arguments.train_subset,
         eval_limit=arguments.eval_limit,
     )
+    if getattr(arguments, "epoch_selection", None):
+        config = replace(config, epoch_selection=arguments.epoch_selection)
+    if config.epoch_selection:
+        config = replace(config, train=replace(config.train, epochs=3))
     run_id = new_run_id(config)
     run_directory = reserve_run_directory(arguments.output, config.run_kind, run_id)
     print(f"прогон: {run_id}")
@@ -184,6 +230,14 @@ def main() -> int:
         train_examples = [all_train[i] for i in train_indices]
         validation_examples = [all_train[i] for i in validation_indices]
         paths.append(root / layout.train_file)
+        if config.epoch_selection:
+            if not validation_examples:
+                raise ValueError("выбор эпохи требует непустую валидацию")
+            validation_db_ids = [example.db_id for example in validation_examples]
+            validate_execution_data(
+                [example.query for example in validation_examples], validation_db_ids, root, layout,
+            )
+            paths.extend(database_path(root, layout, db_id) for db_id in sorted(set(validation_db_ids)))
     eval_examples = load_examples(root, layout, "eval")
     validate_run(config, device, eval_examples)
     if config.eval_limit is not None:
@@ -229,6 +283,9 @@ def main() -> int:
         "eval_truncated_prompts": eval_truncated,
         "evaluated": len(gold),
     }
+
+    if "epoch_selection" in injection:
+        metrics["epoch_selection"] = injection["epoch_selection"]
 
     if execution_reason is None:
         try:

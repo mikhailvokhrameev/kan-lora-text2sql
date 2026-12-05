@@ -74,14 +74,14 @@ def test_cli_rejects_removed_options(module, monkeypatch, option) -> None:
     assert error.value.code == 2
 
 
-def test_final_requires_target_gpu_and_seed_zero(module, monkeypatch):
+def test_final_requires_target_gpu_and_supported_seed(module, monkeypatch):
     config = load_config(BASE)
     with pytest.raises(RuntimeError, match='GPU'):
         module.validate_run(config, torch.device('cpu'), [1])
     monkeypatch.setattr(torch.cuda, 'get_device_name', lambda *_: 'NVIDIA GeForce GTX 1080 Ti')
     monkeypatch.setattr(torch.cuda, 'get_device_capability', lambda *_: (6, 1))
     with pytest.raises(RuntimeError, match='seed'):
-        module.validate_run(apply_overrides(config, seed=1), torch.device('cuda'), [1])
+        module.validate_run(apply_overrides(config, seed=3), torch.device('cuda'), [1])
 
 
 def test_final_rejects_partial_or_empty_dev(module, monkeypatch):
@@ -327,3 +327,45 @@ def test_run_kind_cli_override_and_default_output(module, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["run_experiment.py", "--run-kind", "bad"])
     with pytest.raises(SystemExit):
         module.parse_arguments()
+
+
+def test_epoch_selection_cli(module, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["run_experiment.py", "--select-epoch-by-ea", "--seed", "2"])
+    args = module.parse_arguments()
+    assert args.epoch_selection == "validation_ea"
+    assert args.seed == 2
+
+
+def test_validation_ea_selects_earliest_tied_checkpoint(module, monkeypatch, tmp_path):
+    import sqlite3
+    from dataclasses import replace
+
+    config = replace(load_config(SMOKE), data_root=str(tmp_path), epoch_selection="validation_ea")
+    db = tmp_path / "spider/database/db/db.sqlite"
+    db.parent.mkdir(parents=True)
+    sqlite3.connect(db).close()
+    model = torch.nn.Linear(1, 1, bias=False)
+    parameters = dict(model.named_parameters())
+    checkpoints = {i: {"weight": torch.tensor([[float(i)]])} for i in (1, 2, 3)}
+    validation = [SimpleNamespace(query="SELECT 1", db_id="db", question="validation")]
+    seen = []
+
+    monkeypatch.setattr(module, "build_prompts", lambda items, *_: [item.question for item in items])
+
+    def generate(model, tokenizer, prompts, **kwargs):
+        assert prompts == ["validation"]
+        epoch = int(model.weight.item())
+        seen.append(epoch)
+        return ["SELECT 0" if epoch == 1 else "SELECT 1"]
+
+    monkeypatch.setattr(module, "generate_sql", generate)
+    selected = module.select_checkpoint(
+        config, model, None, {}, torch.device("cpu"), validation, parameters, checkpoints
+    )
+    assert seen == [1, 2, 3]
+    assert selected == {"selected_epoch": 2, "candidates": [
+        {"epoch": 1, "execution_accuracy": 0.0},
+        {"epoch": 2, "execution_accuracy": 1.0},
+        {"epoch": 3, "execution_accuracy": 1.0},
+    ]}
+    assert model.weight.item() == 2
