@@ -7,6 +7,10 @@ __pycache__/
 /data/
 third_party/spider_eval/__pycache__/
 results/figures/
+# Local experiment outputs and the working copy of the #14 rerun.
+/results/pilot-locked/
+/results/v2/pilot/
+/results/v2/issue-14/
 docs/superpowers/
 *.md
 .vscode
