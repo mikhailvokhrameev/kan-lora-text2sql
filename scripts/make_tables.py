@@ -61,7 +61,7 @@ def _conditions(card: dict, baseline_pair: bool, kan_pair: bool) -> dict:
     config = dict(card["config"])
     config.pop("method", None)
     if baseline_pair:
-        for key in ("adapter", "train", "optimizer", "train_subset", "validation_size", "subsample_seed"):
+        for key in ("adapter", "train", "optimizer", "train_subset", "validation_size", "subsample_seed", "epoch_selection"):
             config.pop(key, None)
     elif not kan_pair:
         adapter = dict(config.get("adapter", {}))
@@ -118,7 +118,7 @@ def _validate_card(card: dict) -> None:
         raise ValueError(f"{card.get('run_id')}: отсутствует file_hashes оценочных данных или SQLite")
 
 
-def validate_comparability(cards: list[dict]) -> None:
+def validate_comparability(cards: list[dict], *, allow_multiple_seeds: bool = False) -> None:
     if not cards:
         raise ValueError("нет карточек для итоговой таблицы")
     cells = set()
@@ -151,6 +151,9 @@ def validate_comparability(cards: list[dict]) -> None:
                 for name in baseline_hashes:
                     left[f"provenance.file_hashes.{name}"] = hashes1.get(name)
                     right[f"provenance.file_hashes.{name}"] = hashes2.get(name)
+            if allow_multiple_seeds:
+                left.pop("config.seed", None)
+                right.pop("config.seed", None)
             missing = object()
             differing = sorted(key for key in left.keys() | right.keys() if left.get(key, missing) != right.get(key, missing))
             if differing:

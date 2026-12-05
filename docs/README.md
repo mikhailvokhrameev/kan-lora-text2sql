@@ -6,7 +6,7 @@
 - [Запуск эксперимента](experiment-runner.md): режимы, конфигурация, устройство, карточка v2 и артефакты прогона.
 - [Проверка CPU smoke, этап 18F](experiment-runner.md#проверка-cpu-smoke-этап-18f)
 - [Итоговые результаты](final-results.md): приёмка матрицы и сравнение методов.
-- [Таблицы](make-tables.md): односидовая матрица, проверка происхождения и сопоставимости.
+- [Таблицы](make-tables.md): проверка сопоставимости, парная сводка и просмотрщик.
 - [Проверка окружения](environment-check.md): CUDA, данные и зависимости.
 - [Данные](data.md), [подготовка батчей](collate.md), [генерация](generate.md), [Exact Match](exact_match.md)
   и [Execution Accuracy](execution.md).
